@@ -1,0 +1,119 @@
+name: Render shot
+
+# Render adegan Blender secara paralel di GitHub Actions, lalu gabung jadi MP4.
+# Cara pakai: tab Actions -> Render shot -> Run workflow, isi frame awal/akhir,
+# ukuran chunk, dan engine. Selalu test 15-30 frame dulu sebelum render penuh.
+# EEVEE untuk produksi rutin (cepat di CPU runner); Cycles hanya untuk
+# keyframe/klip pendek karena jauh lebih lambat tanpa GPU.
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_frame:
+        description: "Frame awal"
+        default: "1"
+      end_frame:
+        description: "Frame akhir"
+        default: "300"
+      chunk_size:
+        description: "Jumlah frame per chunk (job paralel)"
+        default: "50"
+      engine:
+        description: "Engine render"
+        default: "BLENDER_EEVEE"
+      blend:
+        description: "File .blend adegan"
+        default: "shots/shot_01/assembly.blend"
+
+# Izin token untuk job ini: baca repo + tulis artifact (video-final).
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.make.outputs.matrix }}
+    steps:
+      - id: make
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          start = int("${{ inputs.start_frame }}")
+          end = int("${{ inputs.end_frame }}")
+          size = int("${{ inputs.chunk_size }}")
+          chunks = []
+          s = start
+          while s <= end:
+              e = min(s + size - 1, end)
+              chunks.append({"start": s, "end": e})
+              s = e + 1
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"include": chunks}) + "\n")
+          EOF
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blender
+        uses: actions/cache@v4
+        id: blender-cache
+        with:
+          path: ~/blender
+          key: blender-5.2.0-linux-${{ runner.os }}-${{ hashFiles('.github/workflows/render-shot.yml') }}
+          restore-keys: |
+            blender-5.2.0-linux-${{ runner.os }}-
+
+      - name: Install Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender
+          curl -L -o /tmp/blender.tar.xz https://download.blender.org/release/Blender5.2/blender-5.2.0-linux-x64.tar.xz
+          tar -xf /tmp/blender.tar.xz -C ~/blender --strip-components=1
+
+      - name: Build karakter & adegan
+        # File .blend TIDAK di-commit ke repo (biner) — digenerate dari skrip
+        # di setiap run: karakter dulu, lalu adegan yang memakai karakter itu.
+        run: |
+          ~/blender/blender -b --python assets/characters/roblox/build_roblox_character.py
+          ~/blender/blender -b --python shots/shot_01/assembly.py
+
+      - name: Render frames
+        run: |
+          mkdir -p out/frames
+          ~/blender/blender -b "${{ inputs.blend }}" --python scripts/render_range.py -- \
+            "${{ inputs.blend }}" ${{ matrix.start }} ${{ matrix.end }} out/frames "${{ inputs.engine }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.start }}-${{ matrix.end }}
+          path: out/frames
+          retention-days: 2
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out/frames
+          pattern: frames-*
+          merge-multiple: true
+
+      - name: Gabung jadi MP4
+        run: python3 scripts/make_video.py out/frames output_720x1280_30fps.mp4 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-final
+          path: output_720x1280_30fps.mp4
+          retention-days: 30
