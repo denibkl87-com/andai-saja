@@ -1,0 +1,11 @@
+# Output render (jangan di-commit)
+renders/
+out/
+frames/
+*.mp4
+# File .blend di-generate dari skrip, tidak di-commit
+*.blend
+# File sementara Blender
+*.blend1
+*.blend2
+__pycache__/
