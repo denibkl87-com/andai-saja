@@ -13,7 +13,9 @@ import math
 import os
 from mathutils import Vector, Matrix
 
-OUT = "/home/hatch/workspace/blender"
+# Output ditulis di folder yang sama dengan skrip ini (bukan path absolut),
+# supaya jalan di mesin mana pun (lokal maupun GitHub Actions).
+OUT = os.path.dirname(os.path.abspath(__file__))
 FRAMES_DIR = os.path.join(OUT, "turntable_frames")
 os.makedirs(FRAMES_DIR, exist_ok=True)
 
