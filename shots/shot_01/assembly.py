@@ -118,8 +118,24 @@ def main():
 
     # ------------------------------------------------------------------
     # Kamera 9:16 + dolly-in (translasi, bukan zoom)
+    # v2e: kamera dimundurkan supaya tangan kanan yang terangkat di puncak
+    # lambaian (frame 45) masuk penuh ke dalam frame. Lengan karakter v2
+    # lebih lebar/panjang dari v1; kamera lama (3,9->3,1) memotong tangan di
+    # tepi kiri frame.
+    # Uji 4,5->3,7 MASIH memotong tangan (frame 45, y~4,1: tangan keluar
+    # penuh dari tepi kiri). Uji 5,0->4,2 JUGA masih memotong (frame 45,
+    # y~4,6: lengan keluar tepi kiri, tangan tak terlihat).
+    # Penyebab sebenarnya: kamera still pose v2e yang membingkai lengan
+    # penuh ternyata di y=6,5 (bukan 4,5 seperti dikira). Diukur langsung di
+    # frame 45: ujung tulang hand.R ada di x=+1,128 (tangan + mesh sampai
+    # ~x=1,23), sedangkan setengah lebar frame di y=4,6 hanya ~0,88
+    # (35mm, sensor_fit VERTICAL, 9:16: setengah FOV horizontal ~10,9°).
+    # Supaya tangan masuk penuh dengan margin, y frame 45 harus ~7,0.
+    # Dolly digeser ke 7,4->6,6 (tetap 0,8 unit); karakter memang jadi lebih
+    # kecil di frame (~33% tinggi frame di frame 1) tapi tetap terbaca —
+    # mirip still pose v2e. Kepala/kaki tetap masuk frame.
     # ------------------------------------------------------------------
-    bpy.ops.object.camera_add(location=(0, 3.9, 1.2))
+    bpy.ops.object.camera_add(location=(0, 7.4, 1.2))
     cam = bpy.context.active_object
     cam.name = "KameraUtama"
     cam.data.lens = 35
@@ -129,11 +145,11 @@ def main():
     bpy.context.scene.camera = cam
     look_at(cam, (0, 0, 0.8))
 
-    # Dolly-in pelan: y 3.9 -> 3.1 selama 90 frame.
+    # Dolly-in pelan: y 7,4 -> 6,6 selama 90 frame.
     # Bidik ke tengah badan (z=0.8) supaya kepala dan kaki sama-sama masuk.
-    cam.location = (0, 3.9, 1.2)
+    cam.location = (0, 7.4, 1.2)
     cam.keyframe_insert(data_path="location", frame=1)
-    cam.location = (0, 3.1, 1.2)
+    cam.location = (0, 6.6, 1.2)
     cam.keyframe_insert(data_path="location", frame=FRAMES)
 
     # ------------------------------------------------------------------
