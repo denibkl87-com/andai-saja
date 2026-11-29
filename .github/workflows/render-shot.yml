@@ -89,9 +89,10 @@ jobs:
       - name: Build karakter & adegan
         # File .blend TIDAK di-commit ke repo (biner) — digenerate dari skrip
         # di setiap run: karakter dulu, lalu adegan yang memakai karakter itu.
+        # Adegan diambil dari input blend (assembly.py di folder yang sama).
         run: |
           ~/blender/blender -b --python assets/characters/roblox/build_roblox_character.py
-          ~/blender/blender -b --python shots/shot_01/assembly.py
+          ~/blender/blender -b --python $(dirname "${{ inputs.blend }}")/assembly.py
 
       - name: Render frames
         run: |
