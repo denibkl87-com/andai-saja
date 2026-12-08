@@ -1,0 +1,145 @@
+# render-matcha.yml — Workflow GitHub Actions: Kucing Matcha Stop Motion
+# CARA PAKAI: file ini ditaruh di repo sebagai .github/workflows/render-matcha.yml
+# (bersama build_cat.py, build_set.py, animate.py, animate_8s.py di root repo).
+# JANGAN push file .blend — .blend digenerate di runner dari skrip.
+# Dijalankan manual (workflow_dispatch). TIDAK ada audio di paket ini;
+# suara ASMR ditambahkan belakangan di jalur edit (bukan di workflow ini).
+#
+# Total tes: 96 frame @ 12 fps = 8,0 detik, 720x1280, EEVEE.
+# Chunk: 8 job paralel x 12 frame. Waktu aktual dilaporkan dari log run.
+
+name: Render Kucing Matcha Stop Motion (Blender 3D)
+
+permissions:
+  contents: read
+  actions: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      total_frames:
+        description: "Jumlah frame (8 detik x 12fps = 96, frame 0-95)"
+        required: true
+        default: "96"
+      chunks:
+        description: "Jumlah job render paralel"
+        required: true
+        default: "8"
+      output_name:
+        description: "Nama file MP4 akhir (tanpa .mp4)"
+        required: true
+        default: "kucing-matcha-teh-panas-8detik"
+
+jobs:
+  render:
+    name: Render chunk ${{ matrix.chunk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Cache unduhan Blender
+        uses: actions/cache@v4
+        id: blender-cache
+        with:
+          path: blender.tar.xz
+          key: blender-5.2.0-linux-x64
+
+      - name: Install Blender 5.2 + dependensi
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxxf86vm1 libxkbcommon0 libxi6 libxrender1 libsm6 libice6 libxext6 libxfixes3 libglib2.0-0
+          if [ "${{ steps.blender-cache.outputs.cache-hit }}" != "true" ]; then
+            curl -L --retry 5 --retry-all-errors --retry-delay 10 \
+              -o blender.tar.xz https://download.blender.org/release/Blender5.2/blender-5.2.0-linux-x64.tar.xz
+          fi
+          test -s blender.tar.xz || { echo "ERROR: blender.tar.xz kosong/hilang"; exit 1; }
+          ls -la blender.tar.xz
+          tar -xf blender.tar.xz
+          ./blender-5.2.0-linux-x64/blender --version
+
+      - name: Bangun scene dari skrip (generate .blend)
+        run: |
+          ./blender-5.2.0-linux-x64/blender -b --python animate_8s.py
+          test -s kucing-matcha-8detik.blend || { echo "ERROR: kucing-matcha-8detik.blend tidak terbentuk"; exit 1; }
+          ls -la kucing-matcha-8detik.blend
+
+      - name: Hitung rentang frame chunk ini (frame 0-based, clamp akhir)
+        id: range
+        run: |
+          TOTAL=${{ inputs.total_frames }}
+          CHUNKS=${{ inputs.chunks }}
+          if [ "$CHUNKS" != "8" ]; then echo "ERROR: matrix workflow tetap 8 chunk; chunks harus 8"; exit 1; fi
+          PER=$(( (TOTAL + CHUNKS - 1) / CHUNKS ))
+          START=$(( ${{ matrix.chunk }} * PER ))
+          END=$(( START + PER - 1 ))
+          if [ "$END" -gt "$((TOTAL - 1))" ]; then END=$((TOTAL - 1)); fi
+          echo "start=$START" >> "$GITHUB_OUTPUT"
+          echo "end=$END" >> "$GITHUB_OUTPUT"
+          echo "Chunk ${{ matrix.chunk }}: frame $START-$END"
+
+      - name: Render frame
+        run: |
+          mkdir -p frames
+          ./blender-5.2.0-linux-x64/blender -b kucing-matcha-8detik.blend \
+            --render-output //frames/frame_#### \
+            --render-format JPEG \
+            -s ${{ steps.range.outputs.start }} \
+            -e ${{ steps.range.outputs.end }} -a
+          ls frames | wc -l
+
+      - name: Upload frame chunk
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-chunk-${{ matrix.chunk }}
+          path: frames/
+          retention-days: 3
+
+  compose:
+    name: Gabung frame jadi MP4
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Download semua frame
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-chunk-*
+          path: frames
+          merge-multiple: true
+
+      - name: Gabung jadi video 720x1280 @ 12fps
+        run: |
+          COUNT=$(find frames -maxdepth 1 -name 'frame_*.jpg' | wc -l)
+          echo "Frame terkumpul: $COUNT / ${{ inputs.total_frames }}"
+          test "$COUNT" -eq "${{ inputs.total_frames }}" || { echo "ERROR: jumlah frame tidak lengkap"; exit 1; }
+          for i in $(seq 0 $((${{ inputs.total_frames }} - 1))); do
+            printf -v F "frames/frame_%04d.jpg" "$i"
+            test -s "$F" || { echo "ERROR: frame hilang $F"; exit 1; }
+          done
+          ffmpeg -y -start_number 0 -framerate 12 -i frames/frame_%04d.jpg \
+            -vf "scale=720:1280:flags=lanczos" \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart \
+            "${{ inputs.output_name }}.mp4"
+          ffprobe -v error -select_streams v:0 \
+            -show_entries stream=width,height,avg_frame_rate,nb_frames \
+            -show_entries format=duration,size \
+            -of default=noprint_wrappers=1 "${{ inputs.output_name }}.mp4"
+
+      - name: Upload video final
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-final
+          path: ${{ inputs.output_name }}.mp4
+          retention-days: 30
